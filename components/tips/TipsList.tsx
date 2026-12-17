@@ -27,7 +27,7 @@ function TipItem({
             <span className="text-xs text-gray-500">{tip.tourType}</span>
           </div>
           <p className="text-sm text-gray-600">
-            {new Date(tip.date).toLocaleDateString('en-US', {
+            {new Date(tip.date + 'T00:00:00').toLocaleDateString('en-US', {
               weekday: 'short',
               month: 'short',
               day: 'numeric',

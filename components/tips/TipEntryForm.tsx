@@ -51,8 +51,11 @@ export default function TipEntryForm({
   const [tourType, setTourType] = useState<TourType>(
     initialData?.tourType ?? getStoredDefault<TourType>(STORAGE_KEY_LAST_TOUR, "Private")
   );
-  const [guestCount, setGuestCount] = useState("1");
-  const [rating, setRating] = useState("4");
+  // New tips start at 1 guest / 4 stars; edits keep the saved values (including none).
+  const [guestCount, setGuestCount] = useState(
+    isEdit ? initialData?.guestCount?.toString() ?? "" : "1"
+  );
+  const [rating, setRating] = useState(isEdit ? initialData?.rating?.toString() ?? "" : "4");
   const [notes, setNotes] = useState(initialData?.notes ?? "");
   const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>(
     initialData?.paymentMethod ?? "Cash"
