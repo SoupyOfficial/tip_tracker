@@ -7,7 +7,7 @@ import {
   getAllTips,
   getAnalytics,
 } from '@/lib/db';
-import { parseTipJSON, parseTipCSV, importTips as dbImportTips } from '@/lib/import';
+import { parseTipJSON, parseTipCSV, parseTransferSettings, importTips as dbImportTips } from '@/lib/import';
 import { TipEntryFormSchema } from '@/lib/validations';
 import type { TipEntry, TipFilters, AnalyticsSummary, Rating } from '@/lib/types';
 import type { TipEntryFormValues } from '@/lib/validations';
@@ -194,31 +194,26 @@ export function useExport() {
 export function useImportTips() {
   const [loading, setLoading] = useState(false);
 
-  const importData = async (file: File): Promise<{ imported: number; skipped: number; errors: string[] }> => {
+  const runImport = async (text: string, kind: 'json' | 'csv'): Promise<{ imported: number; skipped: number; errors: string[] }> => {
     setLoading(true);
     try {
-      const text = await file.text();
-      const ext = file.name.split('.').pop()?.toLowerCase();
-
-      let tips: TipEntry[];
-      if (ext === 'json') {
-        tips = parseTipJSON(text);
-      } else if (ext === 'csv') {
-        tips = parseTipCSV(text);
-      } else {
-        throw new Error(`Unsupported file type: ${ext}. Use .json or .csv`);
-      }
-
-      const result = await dbImportTips(tips);
+      const tips: TipEntry[] = kind === 'json' ? parseTipJSON(text) : parseTipCSV(text);
+      const settings = kind === 'json' ? parseTransferSettings(text) : undefined;
+      const result = await dbImportTips(tips, settings);
 
       if (result.imported > 0) {
         toast.success('Import complete', {
-          description: `${result.imported} tips imported${result.skipped > 0 ? `, ${result.skipped} skipped` : ''}`,
+          description: `${result.imported} tips imported${result.skipped > 0 ? `, ${result.skipped} already here` : ''}`,
         });
+      } else if (result.errors.length > 0) {
+        toast.error('Nothing imported', { description: result.errors.join('; ') });
       } else {
-        toast.info('Nothing imported', {
-          description: result.errors.length > 0 ? result.errors.join('; ') : 'No valid tips found',
+        toast.info('Nothing new', {
+          description: result.skipped > 0 ? `All ${result.skipped} tips are already in your account` : 'No tips found',
         });
+      }
+      if (result.imported > 0 && result.errors.length > 0) {
+        toast.error(`${result.errors.length} tips failed`, { description: result.errors.join('; ') });
       }
 
       return result;
@@ -231,5 +226,22 @@ export function useImportTips() {
     }
   };
 
-  return { importData, loading };
+  const importData = async (file: File) => {
+    const ext = file.name.split('.').pop()?.toLowerCase();
+    if (ext !== 'json' && ext !== 'csv') {
+      const message = `Unsupported file type: ${ext}. Use .json or .csv`;
+      toast.error('Import failed', { description: message });
+      return { imported: 0, skipped: 0, errors: [message] };
+    }
+    return runImport(await file.text(), ext);
+  };
+
+  /** Pasted text: JSON from "Copy All Data" or an export, or CSV. */
+  const importText = async (text: string) => {
+    const trimmed = text.trim();
+    const kind = trimmed.startsWith('[') || trimmed.startsWith('{') ? 'json' : 'csv';
+    return runImport(trimmed, kind);
+  };
+
+  return { importData, importText, loading };
 }

@@ -33,3 +33,8 @@ ios/App/fastlane/test_output
 # IDE
 .vscode/
 .idea/
+
+# Firebase
+firebase-debug.log
+firestore-debug.log
+.firebase/

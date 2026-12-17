@@ -1,14 +1,9 @@
 import { parse, isValid } from 'date-fns';
-import { addTip } from './db';
+import { putTip, getExistingTipIds } from './db';
+import { mergeOptions } from './settings';
 import type { TipEntry, TourType, PaymentMethod, Location, Rating } from './types';
 
-const VALID_TOUR_TYPES: TourType[] = ['Private', 'Non-Private'];
 const VALID_PAYMENT_METHODS: PaymentMethod[] = ['Cash', 'Credit Card', 'Venmo', 'Zelle', 'PayPal'];
-const VALID_LOCATIONS: Location[] = [
-  'Universal Studios Florida & Islands of Adventure',
-  'Epic Universe',
-  'All Parks',
-];
 const VALID_RATINGS: Rating[] = [1, 2, 3, 4, 5];
 
 function parseDate(value: unknown): { date: string | null; error: string | null } {
@@ -38,31 +33,32 @@ function parseDate(value: unknown): { date: string | null; error: string | null 
   return { date: null, error: `Unrecognized date format: ${trimmed}` };
 }
 
+function parseFreeText(value: unknown, field: string): { value: string | null; error: string | null } {
+  if (value === null || value === undefined) return { value: '', error: null };
+  if (typeof value !== 'string') return { value: null, error: `Invalid ${field}: ${String(value)}` };
+  return { value: value.trim(), error: null };
+}
+
 function parseTourType(value: unknown): { tourType: TourType | null; error: string | null } {
-  if (typeof value !== 'string') return { tourType: null, error: `Invalid tourType: ${String(value)}` };
-  const normalized = value.trim() as TourType;
-  if (!VALID_TOUR_TYPES.includes(normalized)) {
-    return { tourType: null, error: `Invalid tourType: ${value}. Must be one of: ${VALID_TOUR_TYPES.join(', ')}` };
-  }
-  return { tourType: normalized, error: null };
+  // Custom tour types are allowed; only a missing value is an error.
+  const r = parseFreeText(value, 'tourType');
+  if (r.error) return { tourType: null, error: r.error };
+  if (!r.value) return { tourType: null, error: 'tourType is empty' };
+  return { tourType: r.value, error: null };
 }
 
 function parsePaymentMethod(value: unknown): { paymentMethod: PaymentMethod | null; error: string | null } {
-  if (typeof value !== 'string') return { paymentMethod: null, error: `Invalid paymentMethod: ${String(value)}` };
-  const normalized = value.trim() as PaymentMethod;
-  if (!VALID_PAYMENT_METHODS.includes(normalized)) {
-    return { paymentMethod: null, error: `Invalid paymentMethod: ${value}. Must be one of: ${VALID_PAYMENT_METHODS.join(', ')}` };
-  }
-  return { paymentMethod: normalized, error: null };
+  const r = parseFreeText(value, 'paymentMethod');
+  if (r.error) return { paymentMethod: null, error: r.error };
+  const known = VALID_PAYMENT_METHODS.find((m) => m.toLowerCase() === r.value!.toLowerCase());
+  return { paymentMethod: (known ?? r.value) as PaymentMethod, error: null };
 }
 
 function parseLocation(value: unknown): { location: Location | null; error: string | null } {
-  if (typeof value !== 'string') return { location: null, error: `Invalid location: ${String(value)}` };
-  const normalized = value.trim() as Location;
-  if (!VALID_LOCATIONS.includes(normalized)) {
-    return { location: null, error: `Invalid location: ${value}. Must be one of: ${VALID_LOCATIONS.join(', ')}` };
-  }
-  return { location: normalized, error: null };
+  // Custom locations are allowed and kept as-is.
+  const r = parseFreeText(value, 'location');
+  if (r.error) return { location: null, error: r.error };
+  return { location: r.value as Location, error: null };
 }
 
 function parseRating(value: unknown): { rating: Rating | null; error: string | null } {
@@ -126,19 +122,19 @@ function normalizeTipObject(obj: Record<string, unknown>, index: number): { tip:
 
   return {
     tip: {
-      id: crypto.randomUUID(),
+      id: typeof obj.id === 'string' && obj.id.trim() ? obj.id.trim() : crypto.randomUUID(),
       date: dateResult.date!,
       amount: amountResult.amount!,
       tourType: tourTypeResult.tourType!,
       guestCount: guestResult.num ?? null,
       rating: ratingResult.rating ?? null,
-      notes: typeof obj.notes === 'string' ? obj.notes : undefined,
-      name: typeof obj.name === 'string' ? obj.name : undefined,
+      notes: typeof obj.notes === 'string' && obj.notes !== '' ? obj.notes : undefined,
+      name: typeof obj.name === 'string' && obj.name !== '' ? obj.name : undefined,
       currency: 'USD',
       paymentMethod: paymentResult.paymentMethod!,
       location: locationResult.location!,
-      createdAt: new Date().toISOString(),
-      updatedAt: new Date().toISOString(),
+      createdAt: typeof obj.createdAt === 'string' && obj.createdAt ? obj.createdAt : new Date().toISOString(),
+      updatedAt: typeof obj.updatedAt === 'string' && obj.updatedAt ? obj.updatedAt : new Date().toISOString(),
     },
     error: null,
   };
@@ -152,7 +148,11 @@ export function parseTipJSON(jsonString: string): TipEntry[] {
     throw new Error('Invalid JSON: unable to parse input string');
   }
 
-  const items: unknown[] = Array.isArray(parsed) ? parsed : [parsed];
+  const items: unknown[] = Array.isArray(parsed)
+    ? parsed
+    : isTransfer(parsed)
+      ? parsed.tips
+      : [parsed];
   const result = validateTipImport(items);
   if (result.errors.length > 0) {
     throw new Error(`Validation errors: ${result.errors.join('; ')}`);
@@ -241,38 +241,63 @@ export function validateTipImport(tips: unknown[]): { valid: TipEntry[]; errors:
   return { valid, errors };
 }
 
-export async function importTips(tips: TipEntry[]): Promise<{ imported: number; skipped: number; errors: string[] }> {
+export async function importTips(
+  tips: TipEntry[],
+  settings?: { locations?: string[]; tourTypes?: string[] },
+): Promise<{ imported: number; skipped: number; errors: string[] }> {
   let imported = 0;
   let skipped = 0;
   const errors: string[] = [];
-  const seen = new Set<string>();
+  // Tips keep their original ids, so a tip already in the account (from an
+  // earlier import of the same data) is skipped instead of duplicated.
+  const existing = await getExistingTipIds();
 
   for (const tip of tips) {
-    const key = `${tip.date}|${tip.amount}|${tip.tourType}`;
-    if (seen.has(key)) {
+    if (existing.has(tip.id)) {
       skipped++;
       continue;
     }
-    seen.add(key);
-
     try {
-      await addTip({
-        date: tip.date,
-        amount: tip.amount,
-        tourType: tip.tourType,
-        guestCount: tip.guestCount,
-        rating: tip.rating,
-        notes: tip.notes,
-        name: tip.name,
-        currency: tip.currency,
-        paymentMethod: tip.paymentMethod,
-        location: tip.location,
-      });
+      await putTip(tip);
+      existing.add(tip.id);
       imported++;
     } catch (err) {
       errors.push(`Failed to import tip on ${tip.date}: ${err instanceof Error ? err.message : String(err)}`);
     }
   }
 
+  mergeOptions({
+    locations: [...(settings?.locations ?? []), ...tips.map((t) => t.location)],
+    tourTypes: [...(settings?.tourTypes ?? []), ...tips.map((t) => t.tourType)],
+  });
+
   return { imported, skipped, errors };
+}
+
+interface TransferPayload {
+  app: string;
+  tips: unknown[];
+  settings?: { locations?: string[]; tourTypes?: string[] };
+}
+
+function isTransfer(value: unknown): value is TransferPayload {
+  return (
+    typeof value === 'object' &&
+    value !== null &&
+    Array.isArray((value as TransferPayload).tips)
+  );
+}
+
+/** Reads the settings block from a "Copy All Data" payload, if present. */
+export function parseTransferSettings(text: string): { locations?: string[]; tourTypes?: string[] } | undefined {
+  try {
+    const parsed = JSON.parse(text);
+    if (isTransfer(parsed) && parsed.settings) {
+      const pick = (v: unknown) => (Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string') : undefined);
+      return { locations: pick(parsed.settings.locations), tourTypes: pick(parsed.settings.tourTypes) };
+    }
+  } catch {
+    // not JSON; no settings
+  }
+  return undefined;
 }

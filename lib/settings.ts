@@ -1,5 +1,12 @@
-const LOCATIONS_KEY = "tip-tracker-locations";
-const TOUR_TYPES_KEY = "tip-tracker-tour-types";
+import { doc, getDoc, setDoc } from 'firebase/firestore';
+import { firestoreDb } from './firebase';
+
+/*
+ * Custom locations and tour types are stored on the user's Firestore doc
+ * (users/{uid}: { locations, tourTypes }). Reads are synchronous from an
+ * in-memory cache that AuthGate fills on sign-in; writes update the cache
+ * and are saved to Firestore in the background.
+ */
 
 const DEFAULT_LOCATIONS = [
   "Universal Studios Florida & Islands of Adventure",
@@ -9,28 +16,38 @@ const DEFAULT_LOCATIONS = [
 
 const DEFAULT_TOUR_TYPES = ["Private", "Non-Private"];
 
-function readJson<T>(key: string, fallback: T): T {
-  if (typeof window === "undefined") return fallback;
-  try {
-    const raw = localStorage.getItem(key);
-    return raw ? (JSON.parse(raw) as T) : fallback;
-  } catch {
-    return fallback;
-  }
+interface UserSettings {
+  locations: string[];
+  tourTypes: string[];
 }
 
-function writeJson(key: string, value: unknown): void {
-  if (typeof window === "undefined") return;
-  try {
-    localStorage.setItem(key, JSON.stringify(value));
-  } catch {
-    // localStorage unavailable or full
-  }
+let uid: string | null = null;
+let cache: UserSettings = { locations: [], tourTypes: [] };
+
+function persist(): void {
+  if (!uid) return;
+  setDoc(doc(firestoreDb(), 'users', uid), { ...cache }, { merge: true }).catch((err) => {
+    console.error('Failed to save settings', err);
+  });
+}
+
+export async function loadUserSettings(userId: string): Promise<void> {
+  uid = userId;
+  const snap = await getDoc(doc(firestoreDb(), 'users', userId));
+  const data = snap.exists() ? (snap.data() as Partial<UserSettings>) : {};
+  cache = {
+    locations: Array.isArray(data.locations) ? data.locations : [],
+    tourTypes: Array.isArray(data.tourTypes) ? data.tourTypes : [],
+  };
+}
+
+export function clearUserSettings(): void {
+  uid = null;
+  cache = { locations: [], tourTypes: [] };
 }
 
 export function getCustomLocations(): string[] {
-  const stored = readJson<string[]>(LOCATIONS_KEY, []);
-  return stored.length > 0 ? stored : [...DEFAULT_LOCATIONS];
+  return cache.locations.length > 0 ? [...cache.locations] : [...DEFAULT_LOCATIONS];
 }
 
 export function addCustomLocation(name: string): void {
@@ -38,18 +55,17 @@ export function addCustomLocation(name: string): void {
   if (!trimmed) return;
   const current = getCustomLocations();
   if (current.includes(trimmed)) return;
-  writeJson(LOCATIONS_KEY, [...current, trimmed]);
+  cache.locations = [...current, trimmed];
+  persist();
 }
 
 export function removeCustomLocation(name: string): void {
-  const current = getCustomLocations();
-  const filtered = current.filter((loc) => loc !== name);
-  writeJson(LOCATIONS_KEY, filtered);
+  cache.locations = getCustomLocations().filter((loc) => loc !== name);
+  persist();
 }
 
 export function getCustomTourTypes(): string[] {
-  const stored = readJson<string[]>(TOUR_TYPES_KEY, []);
-  return stored.length > 0 ? stored : [...DEFAULT_TOUR_TYPES];
+  return cache.tourTypes.length > 0 ? [...cache.tourTypes] : [...DEFAULT_TOUR_TYPES];
 }
 
 export function addCustomTourType(name: string): void {
@@ -57,21 +73,31 @@ export function addCustomTourType(name: string): void {
   if (!trimmed) return;
   const current = getCustomTourTypes();
   if (current.includes(trimmed)) return;
-  writeJson(TOUR_TYPES_KEY, [...current, trimmed]);
+  cache.tourTypes = [...current, trimmed];
+  persist();
 }
 
 export function removeCustomTourType(name: string): void {
-  const current = getCustomTourTypes();
-  const filtered = current.filter((type) => type !== name);
-  writeJson(TOUR_TYPES_KEY, filtered);
+  cache.tourTypes = getCustomTourTypes().filter((type) => type !== name);
+  persist();
+}
+
+/** Adds any options from imported data that the lists don't have yet. */
+export function mergeOptions(options: { locations?: string[]; tourTypes?: string[] }): void {
+  const add = (current: string[], extra: string[] = []) => {
+    const out = [...current];
+    for (const v of extra) {
+      const t = typeof v === 'string' ? v.trim() : '';
+      if (t && !out.includes(t)) out.push(t);
+    }
+    return out;
+  };
+  cache.locations = add(getCustomLocations(), options.locations);
+  cache.tourTypes = add(getCustomTourTypes(), options.tourTypes);
+  persist();
 }
 
 export function resetToDefaults(): void {
-  if (typeof window === "undefined") return;
-  try {
-    localStorage.removeItem(LOCATIONS_KEY);
-    localStorage.removeItem(TOUR_TYPES_KEY);
-  } catch {
-    // localStorage unavailable
-  }
+  cache = { locations: [], tourTypes: [] };
+  persist();
 }

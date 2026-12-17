@@ -12,9 +12,13 @@ import {
   Plus,
   X,
   Copy,
+  ClipboardPaste,
+  LogOut,
+  User as UserIcon,
 } from 'lucide-react';
 import { toast } from 'sonner';
-import { db } from '@/lib/db';
+import { clearAllTips } from '@/lib/db';
+import { useAuth } from '@/components/auth/AuthGate';
 import { buildTransferText, copyText } from '@/lib/transfer';
 import { useExport, useImportTips } from '@/hooks/useTips';
 import { ConfirmDialog } from '@/components/shared/ConfirmDialog';
@@ -114,7 +118,9 @@ function AddItemRow({
 export default function SettingsPage() {
   const router = useRouter();
   const { exportCSV, exportJSON } = useExport();
-  const { importData, loading: importLoading } = useImportTips();
+  const { importData, importText, loading: importLoading } = useImportTips();
+  const { user, signOut } = useAuth();
+  const [pasteText, setPasteText] = useState('');
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   const [locations, setLocations] = useState<string[]>([]);
@@ -160,12 +166,9 @@ export default function SettingsPage() {
         return;
       }
 
-      const result = await importData(file);
-      if (result.imported > 0) {
-        toast.success('Import complete', {
-          description: `${result.imported} tips imported${result.skipped > 0 ? `, ${result.skipped} skipped` : ''}`,
-        });
-      }
+      await importData(file);
+      setLocations(getCustomLocations());
+      setTourTypes(getCustomTourTypes());
 
       if (fileInputRef.current) {
         fileInputRef.current.value = '';
@@ -174,11 +177,19 @@ export default function SettingsPage() {
     [importData],
   );
 
+  const handlePasteImport = async () => {
+    if (!pasteText.trim()) return;
+    const result = await importText(pasteText);
+    if (result.errors.length === 0) setPasteText('');
+    setLocations(getCustomLocations());
+    setTourTypes(getCustomTourTypes());
+  };
+
   const handleClearAll = async () => {
     setClearing(true);
     try {
-      await db.tips.clear();
-      toast.success('Data cleared', { description: 'All tips have been removed' });
+      const count = await clearAllTips();
+      toast.success('Data cleared', { description: `${count} tips removed` });
     } catch (err) {
       const message = err instanceof Error ? err.message : 'Failed to clear data';
       toast.error('Clear failed', { description: message });
@@ -228,12 +239,26 @@ export default function SettingsPage() {
         <ThemeToggleButton />
       </section>
 
+      <SectionCard icon={UserIcon} title="Account">
+        <div className="flex items-center justify-between gap-3">
+          <span className="truncate text-sm text-foreground">{user.email ?? 'Signed in'}</span>
+          <button
+            type="button"
+            onClick={() => signOut()}
+            className="flex items-center gap-2 rounded-lg border border-border bg-background px-3 py-2 text-sm font-medium text-foreground transition-colors hover:bg-accent"
+          >
+            <LogOut className="h-4 w-4" />
+            Sign out
+          </button>
+        </div>
+      </SectionCard>
+
       {/* Section 1: Data Management */}
       <SectionCard icon={Download} title="Data Management">
         <div className="space-y-4">
           {/* Copy for web app */}
           <div>
-            <p className="mb-2 text-sm font-medium text-muted-foreground">Move to the web app</p>
+            <p className="mb-2 text-sm font-medium text-muted-foreground">Backup</p>
             <button
               type="button"
               onClick={handleCopyAll}
@@ -253,7 +278,7 @@ export default function SettingsPage() {
                   className="mt-2 w-full rounded-lg border border-input bg-background p-2 font-mono text-xs text-gray-900"
                 />
                 <p className="mt-1 text-xs text-muted-foreground">
-                  {`${transferCount} tips.`} If the copy didn&apos;t work, tap the box, Select All, then Copy.
+                  {`${transferCount} tips copied.`} Paste it somewhere safe, like a note or an email to yourself.
                 </p>
               </>
             )}
@@ -300,6 +325,30 @@ export default function SettingsPage() {
             </p>
           </div>
 
+          {/* Paste import */}
+          <div>
+            <p className="mb-2 text-sm font-medium text-muted-foreground">Paste Data</p>
+            <textarea
+              value={pasteText}
+              onChange={(e) => setPasteText(e.target.value)}
+              placeholder="Paste what “Copy All Data” copied in the phone app"
+              rows={3}
+              className="w-full rounded-lg border border-input bg-background p-2 font-mono text-xs text-gray-900 placeholder:font-sans placeholder:text-muted-foreground"
+            />
+            <button
+              type="button"
+              onClick={handlePasteImport}
+              disabled={importLoading || !pasteText.trim()}
+              className="mt-2 flex w-full items-center justify-center gap-2 rounded-lg bg-primary px-4 py-2.5 text-sm font-medium text-primary-foreground transition-colors hover:bg-primary/90 disabled:opacity-50"
+            >
+              <ClipboardPaste className="h-4 w-4" />
+              {importLoading ? 'Importing…' : 'Import Pasted Data'}
+            </button>
+            <p className="mt-1 text-xs text-muted-foreground">
+              Importing the same data twice won&apos;t create duplicates.
+            </p>
+          </div>
+
           {/* Clear All */}
           <div className="border-t border-border pt-4">
             <button
@@ -312,7 +361,7 @@ export default function SettingsPage() {
               Clear All Data
             </button>
             <p className="mt-1 text-xs text-muted-foreground">
-              This will permanently delete all tips from your device
+              This will permanently delete all tips from your account
             </p>
           </div>
         </div>
@@ -399,7 +448,7 @@ export default function SettingsPage() {
         onClose={() => setShowClearDialog(false)}
         onConfirm={handleClearAll}
         title="Clear All Data"
-        message="This will permanently delete all tips from your device. This action cannot be undone. Make sure to export your data first."
+        message="This will permanently delete all tips from your account. This action cannot be undone. Use Copy All Data first to keep a backup."
         confirmLabel="Delete Everything"
         variant="danger"
       />

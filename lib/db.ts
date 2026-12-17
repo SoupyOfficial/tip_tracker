@@ -1,61 +1,78 @@
-import Dexie, { type EntityTable } from 'dexie';
+import {
+  collection,
+  doc,
+  getDoc,
+  getDocs,
+  setDoc,
+  updateDoc,
+  deleteDoc,
+  writeBatch,
+} from 'firebase/firestore';
 import { getDay } from 'date-fns';
-import type { TipEntry, TipFilters, AnalyticsSummary, PaymentMethod, TourType, Rating } from './types';
+import { firestoreDb, currentUid } from './firebase';
+import type { TipEntry, TipFilters, AnalyticsSummary, PaymentMethod, TourType } from './types';
 
-const db = new Dexie('TipTrackerDB') as Dexie & {
-  tips: EntityTable<TipEntry, 'id'>;
-};
+// Each user's tips live at users/{uid}/tips/{tipId}; the doc id equals tip.id.
+function tipsCol() {
+  return collection(firestoreDb(), 'users', currentUid(), 'tips');
+}
 
-db.version(1).stores({
-  tips: '++id, date, tourType, paymentMethod, rating, location',
-});
+function tipDoc(id: string) {
+  return doc(firestoreDb(), 'users', currentUid(), 'tips', id);
+}
 
-db.version(2).stores({
-  tips: '++id, date, tourType, paymentMethod, rating, location',
-}).upgrade((tx) => {
-  return tx.table('tips').toCollection().modify((tip: Record<string, unknown>) => {
-    delete tip.isPrivate;
-  });
-});
-
-db.version(3).stores({
-  tips: '++id, date, tourType, paymentMethod, rating, location',
-});
-
-export { db };
+async function fetchAllTips(): Promise<TipEntry[]> {
+  const snap = await getDocs(tipsCol());
+  return snap.docs.map((d) => ({ ...(d.data() as TipEntry), id: d.id }));
+}
 
 export async function addTip(entry: Omit<TipEntry, 'id' | 'createdAt' | 'updatedAt'>): Promise<string> {
   const now = new Date().toISOString();
   const id = crypto.randomUUID();
-  await db.tips.add({
-    ...entry,
-    id,
-    createdAt: now,
-    updatedAt: now,
-  });
+  await setDoc(tipDoc(id), { ...entry, id, createdAt: now, updatedAt: now });
   return id;
+}
+
+/** Writes a tip with its original id and timestamps (used by import). */
+export async function putTip(tip: TipEntry): Promise<void> {
+  await setDoc(tipDoc(tip.id), tip);
 }
 
 export async function updateTip(
   id: string,
   updates: Partial<Omit<TipEntry, 'id' | 'createdAt' | 'updatedAt'>>
 ): Promise<void> {
-  await db.tips.update(id, {
-    ...updates,
-    updatedAt: new Date().toISOString(),
-  });
+  const clean = Object.fromEntries(Object.entries(updates).filter(([, v]) => v !== undefined));
+  await updateDoc(tipDoc(id), { ...clean, updatedAt: new Date().toISOString() });
 }
 
 export async function deleteTip(id: string): Promise<void> {
-  await db.tips.delete(id);
+  await deleteDoc(tipDoc(id));
 }
 
 export async function getTipById(id: string): Promise<TipEntry | undefined> {
-  return db.tips.get(id);
+  const snap = await getDoc(tipDoc(id));
+  return snap.exists() ? ({ ...(snap.data() as TipEntry), id: snap.id }) : undefined;
+}
+
+export async function getExistingTipIds(): Promise<Set<string>> {
+  const snap = await getDocs(tipsCol());
+  return new Set(snap.docs.map((d) => d.id));
+}
+
+export async function clearAllTips(): Promise<number> {
+  const snap = await getDocs(tipsCol());
+  const docs = snap.docs;
+  for (let i = 0; i < docs.length; i += 400) {
+    const batch = writeBatch(firestoreDb());
+    docs.slice(i, i + 400).forEach((d) => batch.delete(d.ref));
+    await batch.commit();
+  }
+  return docs.length;
 }
 
 export async function getAllTips(filters?: TipFilters): Promise<TipEntry[]> {
-  let tips = await db.tips.toArray();
+  let tips = await fetchAllTips();
 
   if (!filters) return tips;
 
@@ -103,7 +120,7 @@ export async function getAllTips(filters?: TipFilters): Promise<TipEntry[]> {
 }
 
 export async function getAnalytics(): Promise<AnalyticsSummary> {
-  const tips = await db.tips.toArray();
+  const tips = await fetchAllTips();
 
   const totalTips = tips.reduce((sum, t) => sum + t.amount, 0);
   const totalTours = tips.length;
