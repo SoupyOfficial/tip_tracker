@@ -11,9 +11,11 @@ import {
   Info,
   Plus,
   X,
+  Copy,
 } from 'lucide-react';
 import { toast } from 'sonner';
 import { db } from '@/lib/db';
+import { buildTransferText, copyText } from '@/lib/transfer';
 import { useExport, useImportTips } from '@/hooks/useTips';
 import { ConfirmDialog } from '@/components/shared/ConfirmDialog';
 import ThemeToggleButton from '@/components/shared/ThemeToggleButton';
@@ -119,6 +121,28 @@ export default function SettingsPage() {
   const [tourTypes, setTourTypes] = useState<string[]>([]);
   const [showClearDialog, setShowClearDialog] = useState(false);
   const [clearing, setClearing] = useState(false);
+  const [transferText, setTransferText] = useState('');
+  const [transferCount, setTransferCount] = useState(0);
+  const transferRef = useRef<HTMLTextAreaElement>(null);
+
+  const handleCopyAll = async () => {
+    try {
+      const { text, count } = await buildTransferText();
+      setTransferText(text);
+      setTransferCount(count);
+      // Let the textarea render so the fallback copy path can select it.
+      await new Promise((r) => setTimeout(r, 50));
+      const ok = await copyText(text, transferRef.current);
+      if (ok) {
+        toast.success('Copied', { description: `${count} tips copied. Paste them into the web app's Import.` });
+      } else {
+        toast.info('Select and copy', { description: 'Tap the box below, Select All, then Copy.' });
+      }
+    } catch (err) {
+      const message = err instanceof Error ? err.message : 'Failed to read tips';
+      toast.error('Copy failed', { description: message });
+    }
+  };
 
   useEffect(() => {
     setLocations(getCustomLocations());
@@ -207,6 +231,34 @@ export default function SettingsPage() {
       {/* Section 1: Data Management */}
       <SectionCard icon={Download} title="Data Management">
         <div className="space-y-4">
+          {/* Copy for web app */}
+          <div>
+            <p className="mb-2 text-sm font-medium text-muted-foreground">Move to the web app</p>
+            <button
+              type="button"
+              onClick={handleCopyAll}
+              className="flex w-full items-center justify-center gap-2 rounded-lg bg-primary px-4 py-2.5 text-sm font-medium text-primary-foreground transition-colors hover:bg-primary/90"
+            >
+              <Copy className="h-4 w-4" />
+              Copy All Data
+            </button>
+            {transferText && (
+              <>
+                <textarea
+                  ref={transferRef}
+                  readOnly
+                  value={transferText}
+                  onFocus={(e) => e.currentTarget.select()}
+                  rows={4}
+                  className="mt-2 w-full rounded-lg border border-input bg-background p-2 font-mono text-xs text-gray-900"
+                />
+                <p className="mt-1 text-xs text-muted-foreground">
+                  {`${transferCount} tips.`} If the copy didn&apos;t work, tap the box, Select All, then Copy.
+                </p>
+              </>
+            )}
+          </div>
+
           {/* Export */}
           <div>
             <p className="mb-2 text-sm font-medium text-muted-foreground">Export Tips</p>
