@@ -33,6 +33,9 @@ function TipItem({
               day: 'numeric',
             })}
           </p>
+          {tip.name && (
+            <p className="text-sm font-medium text-gray-700">{tip.name}</p>
+          )}
           {(tip.guestCount ?? 0) > 0 && (
             <p className="text-xs text-gray-500">{tip.guestCount} guests</p>
           )}

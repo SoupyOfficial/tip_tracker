@@ -91,22 +91,85 @@ export default function TipEntryForm({
     setFieldErrors({});
   }, []);
 
-  const handleAddCustomTourType = () => {
-    const name = prompt("Enter new tour type:");
-    if (!name) return;
-    addCustomTourType(name);
-    const updated = getCustomTourTypes();
-    setTourTypes(updated);
-    setTourType(name.trim());
+  // window.prompt() throws in embedded browsers and home-screen web apps, so "+" opens an inline input.
+  const [adding, setAdding] = useState<"tour" | "location" | null>(null);
+  const [draft, setDraft] = useState("");
+
+  const startAdding = (kind: "tour" | "location") => {
+    setDraft("");
+    setAdding(kind);
   };
 
-  const handleAddCustomLocation = () => {
-    const name = prompt("Enter new location:");
-    if (!name) return;
-    addCustomLocation(name);
-    const updated = getCustomLocations();
-    setLocations(updated);
-    setLocation(name.trim());
+  const commitAdding = () => {
+    const value = draft.trim();
+    if (adding && value) {
+      if (adding === "tour") {
+        addCustomTourType(value);
+        setTourTypes(getCustomTourTypes());
+        setTourType(value);
+      } else {
+        addCustomLocation(value);
+        setLocations(getCustomLocations());
+        setLocation(value);
+      }
+    }
+    setAdding(null);
+  };
+
+  const renderAddControl = (kind: "tour" | "location", label: string, pill: boolean) => {
+    if (adding !== kind) {
+      return (
+        <button
+          type="button"
+          onClick={() => startAdding(kind)}
+          className={
+            pill
+              ? "min-h-11 rounded-full px-3 py-2 text-sm font-medium bg-gray-100 text-gray-500 hover:bg-gray-200 transition-colors"
+              : "min-h-11 min-w-11 rounded-lg border border-gray-300 bg-gray-100 px-3 py-2 text-sm font-medium text-gray-500 hover:bg-gray-200 transition-colors"
+          }
+          title={label}
+          aria-label={label}
+        >
+          +
+        </button>
+      );
+    }
+    return (
+      <span className="flex items-center gap-2">
+        <input
+          autoFocus
+          type="text"
+          value={draft}
+          onChange={(e) => setDraft(e.target.value)}
+          onKeyDown={(e) => {
+            // Enter adds the item; it must not submit the surrounding tip form.
+            if (e.key === "Enter") {
+              e.preventDefault();
+              commitAdding();
+            } else if (e.key === "Escape") {
+              setAdding(null);
+            }
+          }}
+          placeholder={kind === "tour" ? "New tour type" : "New location"}
+          aria-label={label}
+          className="min-h-11 w-44 rounded-full border border-gray-300 bg-white px-4 py-2 text-sm text-gray-900 outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-200"
+        />
+        <button
+          type="button"
+          onClick={commitAdding}
+          className="min-h-11 rounded-full bg-blue-600 px-4 py-2 text-sm font-medium text-white hover:bg-blue-700"
+        >
+          Add
+        </button>
+        <button
+          type="button"
+          onClick={() => setAdding(null)}
+          className="min-h-11 rounded-full bg-gray-100 px-3 py-2 text-sm font-medium text-gray-500 hover:bg-gray-200"
+        >
+          Cancel
+        </button>
+      </span>
+    );
   };
 
   const buildFormData = useCallback((): Record<string, unknown> => {
@@ -268,14 +331,7 @@ export default function TipEntryForm({
                   {type}
                 </button>
               ))}
-              <button
-                type="button"
-                onClick={handleAddCustomTourType}
-                className="min-h-11 rounded-full px-3 py-2 text-sm font-medium bg-gray-100 text-gray-500 hover:bg-gray-200 transition-colors"
-                title="Add custom tour type"
-              >
-                +
-              </button>
+              {renderAddControl("tour", "Add custom tour type", true)}
             </div>
             {fieldErrors.tourType && (
               <p className="mt-1 text-sm text-red-600">{fieldErrors.tourType}</p>
@@ -302,14 +358,7 @@ export default function TipEntryForm({
                   {loc}
                 </button>
               ))}
-              <button
-                type="button"
-                onClick={handleAddCustomLocation}
-                className="min-h-11 rounded-full px-3 py-2 text-sm font-medium bg-gray-100 text-gray-500 hover:bg-gray-200 transition-colors"
-                title="Add custom location"
-              >
-                +
-              </button>
+              {renderAddControl("location", "Add custom location", true)}
             </div>
             {fieldErrors.location && (
               <p className="mt-1 text-sm text-red-600">{fieldErrors.location}</p>
@@ -411,14 +460,7 @@ export default function TipEntryForm({
                   {type}
                 </button>
               ))}
-              <button
-                type="button"
-                onClick={handleAddCustomTourType}
-                className="min-h-11 rounded-full px-3 py-2 text-sm font-medium bg-gray-100 text-gray-500 hover:bg-gray-200 transition-colors"
-                title="Add custom tour type"
-              >
-                +
-              </button>
+              {renderAddControl("tour", "Add custom tour type", true)}
             </div>
             {fieldErrors.tourType && (
               <p className="mt-1 text-sm text-red-600">{fieldErrors.tourType}</p>
@@ -509,14 +551,7 @@ export default function TipEntryForm({
                   </option>
                 ))}
               </select>
-              <button
-                type="button"
-                onClick={handleAddCustomLocation}
-                className="min-h-11 min-w-11 rounded-lg border border-gray-300 bg-gray-100 px-3 py-2 text-sm font-medium text-gray-500 hover:bg-gray-200 transition-colors"
-                title="Add custom location"
-              >
-                +
-              </button>
+              {renderAddControl("location", "Add custom location", false)}
             </div>
             {fieldErrors.location && (
               <p className="mt-1 text-sm text-red-600">{fieldErrors.location}</p>
