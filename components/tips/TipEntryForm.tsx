@@ -1,7 +1,7 @@
 "use client";
 
-import { useState, useEffect, useCallback } from "react";
-import { TipEntryFormSchema } from "@/lib/validations";
+import { useState, useEffect, useCallback, useRef } from "react";
+import { TipEntryFormSchema, parseAmountInput, MAX_OPTION_LENGTH } from "@/lib/validations";
 import type { TipEntryFormValues } from "@/lib/validations";
 import type { TipEntry, TourType, PaymentMethod, Location } from "@/lib/types";
 import { getCustomLocations, getCustomTourTypes, addCustomLocation, addCustomTourType } from "@/lib/settings";
@@ -22,7 +22,10 @@ function getStoredDefault<T>(key: string, fallback: T): T {
 }
 
 function getTodayString(): string {
-  return new Date().toISOString().split("T")[0];
+  // Local calendar date; toISOString() is UTC and gives tomorrow's date on US evenings.
+  const now = new Date();
+  const pad = (n: number) => String(n).padStart(2, "0");
+  return `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`;
 }
 
 interface TipEntryFormProps {
@@ -42,6 +45,8 @@ export default function TipEntryForm({
 
   const [quickAdd, setQuickAdd] = useState(!isEdit && defaultQuickAdd);
   const [submitting, setSubmitting] = useState(false);
+  // State updates are async, so a ref is what actually stops a rapid second click.
+  const submittingRef = useRef(false);
   const [generalError, setGeneralError] = useState<string | null>(null);
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
 
@@ -104,13 +109,13 @@ export default function TipEntryForm({
     const value = draft.trim();
     if (adding && value) {
       if (adding === "tour") {
-        addCustomTourType(value);
+        const saved = addCustomTourType(value);
         setTourTypes(getCustomTourTypes());
-        setTourType(value);
+        if (saved) setTourType(saved);
       } else {
-        addCustomLocation(value);
+        const saved = addCustomLocation(value);
         setLocations(getCustomLocations());
-        setLocation(value);
+        if (saved) setLocation(saved);
       }
     }
     setAdding(null);
@@ -150,6 +155,7 @@ export default function TipEntryForm({
               setAdding(null);
             }
           }}
+          maxLength={MAX_OPTION_LENGTH}
           placeholder={kind === "tour" ? "New tour type" : "New location"}
           aria-label={label}
           className="min-h-11 w-44 rounded-full border border-gray-300 bg-white px-4 py-2 text-sm text-gray-900 outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-200"
@@ -172,98 +178,65 @@ export default function TipEntryForm({
     );
   };
 
-  const buildFormData = useCallback((): Record<string, unknown> => {
+  const submit = async (e: React.FormEvent, quick: boolean) => {
+    e.preventDefault();
+    if (submittingRef.current) return;
+    clearErrors();
+
+    const amountResult = parseAmountInput(amount);
     const data: Record<string, unknown> = {
       date,
-      amount: parseFloat(amount),
+      amount: "value" in amountResult ? amountResult.value : NaN,
       tourType,
-      guestCount: guestCount ? parseInt(guestCount, 10) : null,
-      rating: rating ? parseInt(rating, 10) : null,
       paymentMethod,
       location,
+      guestCount: null,
+      rating: null,
     };
-    if (name.trim()) {
-      data.name = name.trim();
+    if (!quick) {
+      const guests = guestCount.trim();
+      data.guestCount = guests && /^\d+$/.test(guests) ? parseInt(guests, 10) : guests ? NaN : null;
+      data.rating = rating ? parseInt(rating, 10) : null;
     }
-    if (notes.trim()) {
-      data.notes = notes.trim();
-    }
-    return data;
-  }, [date, amount, tourType, guestCount, rating, paymentMethod, location, notes, name]);
+    if (name.trim()) data.name = name.trim();
+    if (notes.trim()) data.notes = notes.trim();
 
-  const handleSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    clearErrors();
-    setSubmitting(true);
-
-    const formData = buildFormData();
-    const result = TipEntryFormSchema.safeParse(formData);
-
+    const result = TipEntryFormSchema.safeParse(data);
+    const errors: Record<string, string> = {};
     if (!result.success) {
-      const errors: Record<string, string> = {};
       for (const issue of result.error.issues) {
         const path = issue.path[0]?.toString();
-        if (path) {
-          errors[path] = issue.message;
-        }
+        if (path && !errors[path]) errors[path] = issue.message;
       }
+    }
+    // The strict parser's wording is clearer than the schema's generic "must be a number".
+    if ("error" in amountResult) errors.amount = amountResult.error;
+
+    if (!result.success || Object.keys(errors).length > 0) {
       setFieldErrors(errors);
       setGeneralError("Please fix the errors below and try again.");
-      setSubmitting(false);
       return;
     }
 
-    try {
-      await onSubmit(result.data);
-      setName("");
-    } catch {
-      setGeneralError("Failed to save tip. Please try again.");
-    } finally {
-      setSubmitting(false);
-    }
-  };
-
-  const handleQuickAdd = async (e: React.FormEvent) => {
-    e.preventDefault();
-    clearErrors();
+    submittingRef.current = true;
     setSubmitting(true);
-
-    const formData: Record<string, unknown> = {
-      date,
-      amount: parseFloat(amount),
-      tourType,
-      location,
-      paymentMethod,
-      rating: null,
-      guestCount: null,
-    };
-    if (name.trim()) {
-      formData.name = name.trim();
-    }
-    if (notes.trim()) {
-      formData.notes = notes.trim();
-    }
-    const result = TipEntryFormSchema.safeParse(formData);
-
-    if (!result.success) {
-      const firstError = result.error.issues[0]?.message ?? "Invalid form data";
-      setGeneralError(firstError);
-      setSubmitting(false);
-      return;
-    }
-
     try {
       await onSubmit(result.data);
       setName("");
     } catch {
       setGeneralError("Failed to save tip. Please try again.");
     } finally {
+      submittingRef.current = false;
       setSubmitting(false);
     }
   };
+
+  // The tip's own value stays selectable even if it was later removed from the lists.
+  const tourOptions = tourTypes.includes(tourType) ? tourTypes : [...tourTypes, tourType];
+  const locationOptions = locations.includes(location) ? locations : [...locations, location];
 
   return (
-    <form onSubmit={quickAdd ? handleQuickAdd : handleSubmit} className="space-y-4">
+    <form onSubmit={(e) => submit(e, quickAdd)} className="space-y-4">
       {/* General error banner */}
       {generalError && (
         <div className="rounded-lg border border-red-200 dark:border-red-800 bg-red-50 dark:bg-red-900/20 px-4 py-3 text-sm text-red-700 dark:text-red-400">
@@ -274,6 +247,9 @@ export default function TipEntryForm({
       {quickAdd ? (
         /* Quick Add Mode */
         <div className="space-y-4">
+          {fieldErrors.date && (
+            <p className="text-sm text-red-600">{fieldErrors.date}</p>
+          )}
           {/* Amount - large input */}
           <div>
             <label className="mb-1 block text-sm font-medium text-gray-700">
@@ -307,8 +283,12 @@ export default function TipEntryForm({
               value={name}
               onChange={(e) => setName(e.target.value)}
               placeholder="Guest name (optional)"
+              maxLength={100}
               className="w-full rounded-xl border border-gray-300 bg-white px-4 py-3 text-lg text-gray-900 outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-200"
             />
+            {fieldErrors.name && (
+              <p className="mt-1 text-sm text-red-600">{fieldErrors.name}</p>
+            )}
           </div>
 
           {/* Tour Type - pill buttons */}
@@ -317,7 +297,7 @@ export default function TipEntryForm({
               Tour Type
             </label>
             <div className="flex flex-wrap gap-2">
-              {tourTypes.map((type) => (
+              {tourOptions.map((type) => (
                 <button
                   key={type}
                   type="button"
@@ -344,7 +324,7 @@ export default function TipEntryForm({
               Location
             </label>
             <div className="flex flex-wrap gap-2">
-              {locations.map((loc) => (
+              {locationOptions.map((loc) => (
                 <button
                   key={loc}
                   type="button"
@@ -436,8 +416,12 @@ export default function TipEntryForm({
               value={name}
               onChange={(e) => setName(e.target.value)}
               placeholder="Guest name (optional)"
+              maxLength={100}
               className="w-full rounded-lg border border-gray-300 bg-white px-3 py-2 text-gray-900 outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-200"
             />
+            {fieldErrors.name && (
+              <p className="mt-1 text-sm text-red-600">{fieldErrors.name}</p>
+            )}
           </div>
 
           {/* Tour Type */}
@@ -446,7 +430,7 @@ export default function TipEntryForm({
               Tour Type
             </label>
             <div className="flex flex-wrap gap-2">
-              {tourTypes.map((type) => (
+              {tourOptions.map((type) => (
                 <button
                   key={type}
                   type="button"
@@ -488,14 +472,15 @@ export default function TipEntryForm({
           {/* Rating */}
           <div>
             <label className="mb-2 block text-sm font-medium text-gray-700">
-              Rating
+              Rating <span className="font-normal text-gray-400">(tap the selected star again to clear)</span>
             </label>
             <div className="flex gap-2">
               {[1, 2, 3, 4, 5].map((star) => (
                 <button
                   key={star}
                   type="button"
-                  onClick={() => setRating(star.toString())}
+                  onClick={() => setRating(rating === star.toString() ? "" : star.toString())}
+                  aria-pressed={rating === star.toString()}
                   className={`h-11 w-11 rounded-lg text-lg font-semibold transition-colors ${
                     parseInt(rating, 10) >= star
                       ? "bg-yellow-400 text-yellow-900"
@@ -545,7 +530,7 @@ export default function TipEntryForm({
                 onChange={(e) => setLocation(e.target.value as Location)}
                 className="flex-1 rounded-lg border border-gray-300 bg-white px-3 py-2 text-gray-900 outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-200"
               >
-                {locations.map((loc) => (
+                {locationOptions.map((loc) => (
                   <option key={loc} value={loc}>
                     {loc}
                   </option>

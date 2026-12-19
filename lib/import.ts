@@ -1,6 +1,7 @@
-import { parse, isValid } from 'date-fns';
+import { parse, isValid, format } from 'date-fns';
 import { putTip, getExistingTipIds } from './db';
 import { mergeOptions } from './settings';
+import { isValidDateString, parseAmountInput, MAX_TIP_AMOUNT } from './validations';
 import type { TipEntry, TourType, PaymentMethod, Location, Rating } from './types';
 
 const VALID_PAYMENT_METHODS: PaymentMethod[] = ['Cash', 'Credit Card', 'Venmo', 'Zelle', 'PayPal'];
@@ -12,22 +13,21 @@ function parseDate(value: unknown): { date: string | null; error: string | null 
   const trimmed = value.trim();
   if (!trimmed) return { date: null, error: 'Date is empty' };
 
-  // Try ISO format first
-  const isoDate = new Date(trimmed);
-  if (isValid(isoDate)) {
-    return { date: isoDate.toISOString().split('T')[0], error: null };
+  // A plain YYYY-MM-DD is taken as written; going through Date/UTC can shift it a day.
+  if (/^\d{4}-\d{2}-\d{2}$/.test(trimmed)) {
+    return isValidDateString(trimmed)
+      ? { date: trimmed, error: null }
+      : { date: null, error: `Invalid date: ${trimmed}` };
   }
 
-  // Try MM/DD/YYYY
+  // MM/DD/YYYY
   const slashDate = parse(trimmed, 'MM/dd/yyyy', new Date());
-  if (isValid(slashDate)) {
-    return { date: slashDate.toISOString().split('T')[0], error: null };
-  }
+  if (isValid(slashDate)) return { date: format(slashDate, 'yyyy-MM-dd'), error: null };
 
-  // Try YYYY-MM-DD
-  const dashDate = parse(trimmed, 'yyyy-MM-dd', new Date());
-  if (isValid(dashDate)) {
-    return { date: dashDate.toISOString().split('T')[0], error: null };
+  // Full timestamps (e.g. 2026-12-18T20:24:00-05:00): use the local calendar day.
+  if (/^\d{4}-\d{2}-\d{2}T/.test(trimmed)) {
+    const stamp = new Date(trimmed);
+    if (isValid(stamp)) return { date: format(stamp, 'yyyy-MM-dd'), error: null };
   }
 
   return { date: null, error: `Unrecognized date format: ${trimmed}` };
@@ -78,10 +78,20 @@ function parsePositiveInt(value: unknown, fieldName: string): { num: number | nu
 }
 
 function parseAmount(value: unknown): { amount: number | null; error: string | null } {
-  const num = typeof value === 'string' ? parseFloat(value.trim()) : typeof value === 'number' ? value : null;
-  if (num === null || isNaN(num)) return { amount: null, error: `Invalid amount: ${String(value)}` };
-  if (num < 0) return { amount: null, error: `Amount must be non-negative: ${value}` };
-  return { amount: Math.round(num * 100) / 100, error: null };
+  // Same rules as the Add form: at least $0.01, at most $100,000, no exponents or stray text.
+  if (typeof value === 'string') {
+    const r = parseAmountInput(value);
+    return 'value' in r
+      ? { amount: r.value, error: null }
+      : { amount: null, error: `Invalid amount "${value}": ${r.error}` };
+  }
+  if (typeof value !== 'number' || !Number.isFinite(value)) {
+    return { amount: null, error: `Invalid amount: ${String(value)}` };
+  }
+  const amount = Math.round(value * 100) / 100;
+  if (amount < 0.01) return { amount: null, error: `Amount must be at least $0.01: ${value}` };
+  if (amount > MAX_TIP_AMOUNT) return { amount: null, error: `Amount cannot exceed $100,000: ${value}` };
+  return { amount, error: null };
 }
 
 function normalizeTipObject(obj: Record<string, unknown>, index: number): { tip: TipEntry | null; error: string | null } {

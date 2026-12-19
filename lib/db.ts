@@ -10,6 +10,7 @@ import {
 } from 'firebase/firestore';
 import { getDay } from 'date-fns';
 import { firestoreDb, currentUid } from './firebase';
+import { isValidDateString } from './validations';
 import type { TipEntry, TipFilters, AnalyticsSummary, PaymentMethod, TourType } from './types';
 
 // Each user's tips live at users/{uid}/tips/{tipId}; the doc id equals tip.id.
@@ -120,7 +121,11 @@ export async function getAllTips(filters?: TipFilters): Promise<TipEntry[]> {
 }
 
 export async function getAnalytics(): Promise<AnalyticsSummary> {
-  const tips = await fetchAllTips();
+  // Records with an unreadable date or amount (from older saves or imports) are
+  // left out so one bad row can't break the whole dashboard.
+  const tips = (await fetchAllTips()).filter(
+    (t) => isValidDateString(t.date) && Number.isFinite(t.amount),
+  );
 
   const totalTips = tips.reduce((sum, t) => sum + t.amount, 0);
   const totalTours = tips.length;
@@ -136,7 +141,11 @@ export async function getAnalytics(): Promise<AnalyticsSummary> {
     };
   }
 
+  // The two defaults first, then any custom tour type that appears in the data.
   const tourTypes: TourType[] = ['Private', 'Non-Private'];
+  for (const t of tips) {
+    if (t.tourType && !tourTypes.includes(t.tourType)) tourTypes.push(t.tourType);
+  }
   const tourTypeBreakdown = {} as Record<TourType, { count: number; total: number; average: number }>;
   for (const type of tourTypes) {
     const filtered = tips.filter((t) => t.tourType === type);

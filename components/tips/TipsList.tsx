@@ -5,6 +5,7 @@ import { useRouter } from 'next/navigation';
 import { toast } from 'sonner';
 import { useTips, useTipMutations } from '@/hooks/useTips';
 import { ConfirmDialog } from '@/components/shared/ConfirmDialog';
+import { isValidDateString } from '@/lib/validations';
 import type { TipEntry } from '@/lib/types';
 
 function TipItem({
@@ -19,7 +20,7 @@ function TipItem({
   return (
     <div className="group relative rounded-xl border border-gray-200 bg-white p-4 shadow-sm transition-shadow hover:shadow-md">
       <div className="flex items-start justify-between gap-3">
-        <div className="flex-1 space-y-1">
+        <div className="min-w-0 flex-1 space-y-1">
           <div className="flex items-baseline gap-2">
             <span className="text-2xl font-bold text-gray-900">
               ${tip.amount.toFixed(2)}
@@ -27,20 +28,24 @@ function TipItem({
             <span className="text-xs text-gray-500">{tip.tourType}</span>
           </div>
           <p className="text-sm text-gray-600">
-            {new Date(tip.date + 'T00:00:00').toLocaleDateString('en-US', {
-              weekday: 'short',
-              month: 'short',
-              day: 'numeric',
-            })}
+            {isValidDateString(tip.date)
+              ? new Date(tip.date + 'T00:00:00').toLocaleDateString('en-US', {
+                  weekday: 'short',
+                  month: 'short',
+                  day: 'numeric',
+                })
+              : 'No date'}
           </p>
           {tip.name && (
-            <p className="text-sm font-medium text-gray-700">{tip.name}</p>
+            <p className="break-words text-sm font-medium text-gray-700">{tip.name}</p>
           )}
           {(tip.guestCount ?? 0) > 0 && (
-            <p className="text-xs text-gray-500">{tip.guestCount} guests</p>
+            <p className="text-xs text-gray-500">
+              {tip.guestCount} {tip.guestCount === 1 ? 'guest' : 'guests'}
+            </p>
           )}
           {tip.notes && (
-            <p className="mt-1 text-xs text-gray-400 line-clamp-2">
+            <p className="mt-1 break-words text-xs text-gray-400 line-clamp-2">
               {tip.notes}
             </p>
           )}

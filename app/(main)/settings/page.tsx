@@ -18,6 +18,7 @@ import {
 } from 'lucide-react';
 import { toast } from 'sonner';
 import { clearAllTips } from '@/lib/db';
+import { MAX_OPTION_LENGTH } from '@/lib/validations';
 import { useAuth } from '@/components/auth/AuthGate';
 import { buildTransferText, copyText } from '@/lib/transfer';
 import { useExport, useImportTips } from '@/hooks/useTips';
@@ -61,8 +62,8 @@ function TagItem({
   onRemove: () => void;
 }) {
   return (
-    <div className="flex items-center justify-between rounded-lg border border-border bg-secondary px-3 py-2">
-      <span className="text-sm text-secondary-foreground">{label}</span>
+    <div className="flex min-w-0 max-w-full items-center justify-between gap-1 rounded-lg border border-border bg-secondary px-3 py-2">
+      <span className="min-w-0 break-words text-sm text-secondary-foreground">{label}</span>
       <button
         type="button"
         onClick={onRemove}
@@ -100,6 +101,7 @@ function AddItemRow({
           if (e.key === 'Enter') handleSubmit();
         }}
         placeholder={placeholder}
+        maxLength={MAX_OPTION_LENGTH}
         className="flex-1 rounded-lg border border-input bg-background px-3 py-2 text-sm text-gray-900 placeholder:text-muted-foreground focus:outline-none focus:ring-2 focus:ring-ring"
       />
       <button
@@ -204,20 +206,29 @@ export default function SettingsPage() {
     setLocations(getCustomLocations());
   };
 
-  const handleRemoveLocation = (name: string) => {
-    removeCustomLocation(name);
-    setLocations(getCustomLocations());
+  // Removal asks first; tips already using the name keep it.
+  const [pendingRemoval, setPendingRemoval] = useState<{ kind: 'location' | 'tourType'; name: string } | null>(null);
+
+  const confirmRemoval = () => {
+    if (!pendingRemoval) return;
+    if (pendingRemoval.kind === 'location') {
+      removeCustomLocation(pendingRemoval.name);
+      setLocations(getCustomLocations());
+    } else {
+      removeCustomTourType(pendingRemoval.name);
+      setTourTypes(getCustomTourTypes());
+    }
+    setPendingRemoval(null);
   };
+
+  const handleRemoveLocation = (name: string) => setPendingRemoval({ kind: 'location', name });
 
   const handleAddTourType = (name: string) => {
     addCustomTourType(name);
     setTourTypes(getCustomTourTypes());
   };
 
-  const handleRemoveTourType = (name: string) => {
-    removeCustomTourType(name);
-    setTourTypes(getCustomTourTypes());
-  };
+  const handleRemoveTourType = (name: string) => setPendingRemoval({ kind: 'tourType', name });
 
   const handleResetDefaults = () => {
     resetToDefaults();
@@ -441,6 +452,16 @@ export default function SettingsPage() {
           </div>
         </div>
       </SectionCard>
+
+      <ConfirmDialog
+        open={pendingRemoval !== null}
+        onClose={() => setPendingRemoval(null)}
+        onConfirm={confirmRemoval}
+        title={pendingRemoval?.kind === 'location' ? 'Remove location' : 'Remove tour type'}
+        message={`Remove "${pendingRemoval?.name ?? ''}" from your list? Tips that already use it keep it, and you can add it back later.`}
+        confirmLabel="Remove"
+        variant="danger"
+      />
 
       {/* Clear All Confirmation Dialog */}
       <ConfirmDialog

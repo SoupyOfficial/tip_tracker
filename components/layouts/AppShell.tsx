@@ -1,18 +1,33 @@
 'use client'
 
-import { useEffect, useState, type ReactNode } from 'react'
+import { Suspense, useEffect, type ReactNode } from 'react'
 import Link from 'next/link'
-import { usePathname, useRouter } from 'next/navigation'
+import { usePathname, useRouter, useSearchParams } from 'next/navigation'
 import { Plus, List, Home, Settings } from 'lucide-react'
 
 interface AppShellProps {
   children: ReactNode
 }
 
+/** Header button on /add that switches between Quick Add and the full form. */
+function AddModeToggle() {
+  const router = useRouter()
+  const addMode = useSearchParams().get('mode') === 'full' ? 'full' : 'quick'
+
+  return (
+    <button
+      type="button"
+      onClick={() => router.push(`/add?mode=${addMode === 'quick' ? 'full' : 'quick'}`)}
+      className="flex h-11 min-h-11 items-center rounded-full border border-border bg-background px-4 text-sm font-medium text-foreground transition-colors hover:bg-accent"
+      aria-label={`Switch to ${addMode === 'quick' ? 'full' : 'quick'} form`}
+    >
+      {addMode === 'quick' ? 'Full Form' : 'Quick Add'}
+    </button>
+  )
+}
+
 export default function AppShell({ children }: AppShellProps) {
   const pathname = usePathname()
-  const router = useRouter()
-  const [addMode, setAddMode] = useState<'quick' | 'full'>('quick')
 
   useEffect(() => {
     const stored = localStorage.getItem('darkMode')
@@ -22,27 +37,6 @@ export default function AppShell({ children }: AppShellProps) {
   }, [])
 
   const isAddPage = pathname.startsWith('/add')
-
-  useEffect(() => {
-    if (!isAddPage) return
-
-    const syncAddMode = () => {
-      const currentMode = new URL(window.location.href).searchParams.get('mode') === 'full'
-        ? 'full'
-        : 'quick'
-      setAddMode(currentMode)
-    }
-
-    syncAddMode()
-    window.addEventListener('popstate', syncAddMode)
-
-    return () => window.removeEventListener('popstate', syncAddMode)
-  }, [isAddPage])
-
-  const handleHeaderAction = () => {
-    const newMode = addMode === 'quick' ? 'full' : 'quick'
-    router.push(`/add?mode=${newMode}`)
-  }
 
   const navItems = [
     { href: '/', icon: Home, label: 'Home' },
@@ -58,14 +52,9 @@ export default function AppShell({ children }: AppShellProps) {
         <div className="flex h-14 items-center justify-between px-4">
           <h2 className="text-lg font-semibold text-card-foreground">Tip Tracker</h2>
           {isAddPage && (
-            <button
-              type="button"
-              onClick={handleHeaderAction}
-              className="flex h-11 min-h-11 items-center rounded-full border border-border bg-background px-4 text-sm font-medium text-foreground transition-colors hover:bg-accent"
-              aria-label={`Switch to ${addMode === 'quick' ? 'full' : 'quick'} form`}
-            >
-              {addMode === 'quick' ? 'Full Form' : 'Quick Add'}
-            </button>
+            <Suspense fallback={null}>
+              <AddModeToggle />
+            </Suspense>
           )}
         </div>
       </header>

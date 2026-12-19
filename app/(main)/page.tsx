@@ -5,7 +5,6 @@ import { getAnalytics } from '@/lib/db';
 import type { AnalyticsSummary, TourType } from '@/lib/types';
 import { InsightsPanel } from '@/components/analytics/InsightsPanel';
 
-const TOUR_TYPE_ORDER: TourType[] = ['Private', 'Non-Private'];
 const TOUR_TYPE_EMOJIS: Record<TourType, string> = {
   Private: '👑',
   'Non-Private': '🎯',
@@ -81,17 +80,17 @@ export default function Dashboard() {
           Per Tour Type
         </h2>
         <div className="grid grid-cols-2 gap-4 sm:grid-cols-4">
-          {TOUR_TYPE_ORDER.map((type) => {
+          {Object.keys(analytics.perTourAverages).map((type) => {
             const data = analytics.perTourAverages[type];
             const hasData = data.count > 0;
             return (
               <div
                 key={type}
-                className="rounded-xl border border-gray-200 bg-white p-4 dark:border-gray-700 dark:bg-gray-800"
+                className="min-w-0 rounded-xl border border-gray-200 bg-white p-4 dark:border-gray-700 dark:bg-gray-800"
               >
                 <div className="mb-2 flex items-center gap-2">
-                  <span className="text-lg">{TOUR_TYPE_EMOJIS[type]}</span>
-                  <span className="text-sm font-medium text-gray-700 dark:text-gray-300">
+                  <span className="text-lg">{TOUR_TYPE_EMOJIS[type] ?? '🏷️'}</span>
+                  <span className="min-w-0 break-words text-sm font-medium text-gray-700 dark:text-gray-300">
                     {type}
                   </span>
                 </div>
